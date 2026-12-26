@@ -34,6 +34,34 @@ const META_BASE = "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo
 // 仅过滤常见的订阅提示性假节点（避免它们被当成真实出口），但保留订阅卡片的流量/到期信息显示
 const INFO_NODE_RE = /剩余流量|套餐到期|到期时间|距离下次重置|官网|发布页|Traffic|Expire|Reset/i;
 
+// 默认跳过嗅探与内置直连的基础私网/回环/链路本地/CGNAT/组播网段
+// 注意：不包含 198.18.0.0/15 与 fc00::/7，避免覆盖 Fake-IP 池
+const DEFAULT_SKIP_DST_CIDRS = [
+  "0.0.0.0/8",
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "224.0.0.0/4",
+  "::1/128",
+  "fe80::/10",
+  "ff00::/8",
+];
+
+// 冷启动未拉取远程 private.mrs / custom_direct_ip.mrs 时的最小本地/私网兜底直连规则
+const BUILTIN_LOCAL_RULES = [
+  "DOMAIN,localhost,🎯 全球直连",
+  "DOMAIN-SUFFIX,lan,🎯 全球直连",
+  "DOMAIN-SUFFIX,local,🎯 全球直连",
+  "DOMAIN-SUFFIX,home.arpa,🎯 全球直连",
+  ...DEFAULT_SKIP_DST_CIDRS.map((cidr) => {
+    const type = cidr.includes(":") ? "IP-CIDR6" : "IP-CIDR";
+    return `${type},${cidr},🎯 全球直连,no-resolve`;
+  }),
+];
+
 function main(config) {
   const rawProxies = (config.proxies || []).map((p) => p.name).filter(Boolean);
   const filteredProxies = rawProxies.filter((name) => !INFO_NODE_RE.test(name));
@@ -73,8 +101,30 @@ function main(config) {
     aiGroup.proxies = ["🚀 节点选择", ...proxyNames];
   } else {
     mainGroup.use = [...providerNames];
+    mainGroup["empty-fallback"] = "REJECT";
     aiGroup.proxies = ["🚀 节点选择"];
     aiGroup.use = [...providerNames];
+    aiGroup["empty-fallback"] = "REJECT";
+
+    // 纯 proxy-providers 冷启动无缓存时，若未显式指定 proxy，订阅下载可能命中空组 REJECT 导致死锁
+    const nextProviders = {};
+    for (const [name, provider] of Object.entries(config["proxy-providers"] || {})) {
+      if (provider && typeof provider === "object") {
+        const keys = Object.keys(provider);
+        const typeKey = keys.find((k) => k.toLowerCase() === "type");
+        const proxyKey = keys.find((k) => k.toLowerCase() === "proxy");
+        const isHttp = typeKey && String(provider[typeKey] ?? "").toLowerCase() === "http";
+        const hasProxy = proxyKey && String(provider[proxyKey] ?? "").trim() !== "";
+        if (isHttp && !hasProxy) {
+          nextProviders[name] = { ...provider, [proxyKey || "proxy"]: "DIRECT" };
+        } else {
+          nextProviders[name] = provider;
+        }
+      } else {
+        nextProviders[name] = provider;
+      }
+    }
+    config["proxy-providers"] = nextProviders;
   }
 
   config["proxy-groups"] = [
@@ -114,10 +164,8 @@ function main(config) {
       QUIC: { ports: [443, 8443] },
     },
     "skip-domain": ["Mijia Cloud", "+.push.apple.com", ...localDomains],
+    "skip-dst-address": [...new Set([...DEFAULT_SKIP_DST_CIDRS, ...localCidrs])],
   };
-  if (localCidrs.length) {
-    config.sniffer["skip-dst-address"] = localCidrs;
-  }
 
   // 4. 规则集定义（全面采用 .mrs 二进制规则集，毫秒级加载）
   config["rule-providers"] = {
@@ -161,6 +209,14 @@ function main(config) {
       path: "./ruleset/custom-reject.mrs",
       interval: 600,
     },
+    apple_download: {
+      type: "http",
+      behavior: "domain",
+      format: "mrs",
+      url: `${CDN_BASE}/mihomo/apple-download.mrs`,
+      path: "./ruleset/apple-download.mrs",
+      interval: 600,
+    },
     private: {
       type: "http",
       behavior: "domain",
@@ -200,6 +256,14 @@ function main(config) {
     "https://dns.alidns.com/dns-query",
     "https://doh.pub/dns-query",
   ];
+  const bootstrapDoH = [
+    "https://223.5.5.5/dns-query",
+    "https://223.6.6.6/dns-query",
+  ];
+  const proxyServerDoH = [
+    "https://223.5.5.5/dns-query#DIRECT",
+    "https://223.6.6.6/dns-query#DIRECT",
+  ];
   const proxyDoH = [
     "https://cloudflare-dns.com/dns-query#🚀 节点选择",
     "https://dns.google/dns-query#🚀 节点选择",
@@ -214,31 +278,41 @@ function main(config) {
   }
   config["dns"] = {
     enable: true,
-    listen: "0.0.0.0:1053",
+    listen: "127.0.0.1:1053",
     ipv6: false,
     "respect-rules": true,
     "enhanced-mode": "fake-ip",
     "fake-ip-range": "198.18.0.1/16",
     "fake-ip-filter": [
       ...localDomains,
+      "localhost",
       "+.lan",
       "+.local",
+      "+.home.arpa",
       "localhost.ptlogin2.qq.com",
       "rule-set:private",
       "rule-set:custom_direct",
     ],
-    "default-nameserver": ["223.5.5.5", "119.29.29.29"],
-    "proxy-server-nameserver": domesticDoH,
+    "default-nameserver": bootstrapDoH,
+    "proxy-server-nameserver": proxyServerDoH,
     "direct-nameserver": domesticDoH,
+    "direct-nameserver-follow-policy": true,
     nameserver: proxyDoH,
     "nameserver-policy": {
-      // hosts 回答地址查询，其余查询类型直接返回空结果，避免转发公司域名。
+      // 先写默认本机/局域网 system 策略，再写入个人 LOCAL_DIRECT.hosts 的 rcode://success，
+      // 确保同名键或等价模式（如 .lan 展开后与 +.lan 共享域名树节点）均由个人 hosts 覆盖。
+      localhost: "system",
+      "+.lan": "system",
+      "+.local": "system",
+      "+.home.arpa": "system",
       ...Object.fromEntries(localDomains.map((domain) => [domain, "rcode://success"])),
+      // 与路由优先级严格对齐，确保跨规则集域名（如 kimi.ai）按目标出口选 DNS。
       "rule-set:private": domesticDoH,
       "rule-set:custom_direct": domesticDoH,
-      "rule-set:cn_domain": domesticDoH,
       "rule-set:custom_ai": aiDoH,
       "rule-set:custom_proxy": proxyDoH,
+      "rule-set:apple_download": domesticDoH,
+      "rule-set:cn_domain": domesticDoH,
     },
   };
 
@@ -251,6 +325,7 @@ function main(config) {
       const type = cidr.includes(":") ? "IP-CIDR6" : "IP-CIDR";
       return `${type},${cidr},DIRECT,no-resolve`;
     }),
+    ...BUILTIN_LOCAL_RULES,
     "RULE-SET,custom_direct,🎯 全球直连",
     "RULE-SET,custom_direct_ip,🎯 全球直连,no-resolve",
     "RULE-SET,private,🎯 全球直连",
@@ -260,6 +335,7 @@ function main(config) {
     "RULE-SET,custom_ai,REJECT",
     "RULE-SET,custom_proxy,🚀 节点选择",
     "RULE-SET,custom_proxy,REJECT",
+    "RULE-SET,apple_download,🎯 全球直连",
     "RULE-SET,cn_domain,🎯 全球直连",
     "RULE-SET,cn_ip,🎯 全球直连,no-resolve",
     "MATCH,🚀 节点选择",

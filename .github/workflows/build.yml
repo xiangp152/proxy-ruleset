@@ -84,21 +84,26 @@ jobs:
       - name: Purge jsDelivr CDN cache
         if: github.event_name != 'pull_request'
         run: |
+          # 先刷新规则文件，再刷新入口配置，最后刷新 manifest.json，避免入口先引用未刷新的新规则集
           for f in \
-            manifest.json \
-            override/mihomo-override.js \
-            templates/mihomo-base.yaml \
-            shadowrocket/shadowrocket.conf \
             mihomo/custom-direct.mrs \
             mihomo/custom-direct-ip.mrs \
             mihomo/custom-proxy.mrs \
             mihomo/custom-ai.mrs \
             mihomo/custom-reject.mrs \
+            mihomo/apple-download.mrs \
             shadowrocket/custom-direct.list \
             shadowrocket/custom-direct-ip.list \
             shadowrocket/custom-proxy.list \
             shadowrocket/custom-ai.list \
             shadowrocket/custom-reject.list \
-            shadowrocket/private.list; do
-            curl -fsS "https://purge.jsdelivr.net/gh/${{ github.repository }}@dist/${f}" >/dev/null || true
+            shadowrocket/apple-download.list \
+            shadowrocket/private.list \
+            override/mihomo-override.js \
+            templates/mihomo-base.yaml \
+            shadowrocket/shadowrocket.conf \
+            manifest.json; do
+            if ! curl -fsS "https://purge.jsdelivr.net/gh/${{ github.repository }}@dist/${f}" >/dev/null; then
+              echo "::warning::Failed to purge jsDelivr cache for ${f}"
+            fi
           done

@@ -53,6 +53,9 @@ class BuildTests(unittest.TestCase):
             ("custom-reject", "+.example.com", "custom-proxy", "+.api.example.com"),
             ("custom-reject", ".example.com", "custom-ai", "example.com"),
             ("private", "api.*.example.com", "custom-ai", "+.corp.example.com"),
+            ("apple-download", "swcdn.apple.com", "custom-ai", "swcdn.apple.com"),
+            ("apple-download", "+.mzstatic.com", "custom-proxy", "is1-ssl.mzstatic.com"),
+            ("custom-reject", "ads.example.com", "apple-download", "+.example.com"),
         ]
         for first_group, first_rule, second_group, second_rule in cases:
             with self.subTest(first_rule=first_rule, second_rule=second_rule):
@@ -68,7 +71,11 @@ class BuildTests(unittest.TestCase):
     def test_conflicts_preserve_label_boundaries_and_ai_priority(self) -> None:
         build.check_conflicts({
             "custom-direct": build.parse_lines(
-                "+.example.com\nexact.example.org", "domain", "local"
+                "+.example.com\nexact.example.org\nswcdn.apple.com", "domain", "local"
+            ),
+            "private": build.parse_lines("osrecovery.apple.com", "domain", "upstream"),
+            "apple-download": build.parse_lines(
+                "swcdn.apple.com\nosrecovery.apple.com", "domain", "local"
             ),
             "custom-proxy": build.parse_lines(
                 "+.notexample.com\nchild.exact.example.org", "domain", "local"
@@ -118,6 +125,7 @@ class BuildTests(unittest.TestCase):
         self.assertIn("custom-direct", manifest["bundles"])
         self.assertIn("custom-proxy", manifest["bundles"])
         self.assertIn("custom-ai", manifest["bundles"])
+        self.assertIn("apple-download", manifest["bundles"])
         proxy_sr = (dist / "shadowrocket" / "custom-proxy.list").read_text(encoding="utf-8")
         self.assertIn("DOMAIN,stun.voip.blackberry.com", proxy_sr)
 

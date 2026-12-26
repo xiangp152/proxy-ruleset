@@ -17,7 +17,7 @@
 
 | 层级 | 来源 | 包含内容 | 处理方式 |
 | :--- | :--- | :--- | :--- |
-| **L1：本地静态规则** | `rules/*.list` | `custom-direct.list`、`custom-direct-ip.list`、`custom-proxy.list`、`custom-ai.list`、`custom-reject.list` | 人工直接维护，拥有最高决策权重，用于精准修复误杀或补充新域名 |
+| **L1：本地静态规则** | `rules/*.list` | `custom-direct.list`、`custom-direct-ip.list`、`custom-proxy.list`、`custom-ai.list`、`custom-reject.list`、`apple-download.list` | 人工直接维护，用于精准修复误杀、补充新域名或直连 Apple 更新/下载 CDN |
 | **L2：外部聚合规则** | `sources.yaml` 中的 `bundles` | `custom-ai` 聚合上游 `MetaCubeX category-ai-!cn.list`；`private` 拉取上游 `MetaCubeX private.list` | 由 `scripts/build.py` 拉取、标准化、去重并编译到 `dist/` 分支 |
 | **L3：上游基础大库** | 客户端直接引用的远程规则集 | **Mihomo**：直引 MetaCubeX `.mrs`（`private.mrs`、`geosite/cn.mrs`、`geoip/cn.mrs`）<br>**Shadowrocket**：轻量化 `DOMAIN-SET`（`Loyalsoldier/surge-rules` `direct.txt`）与内置 `GEOIP,CN` | 避免重复编译十万级基础规则；同时适配 iOS Network Extension 的低内存限制 |
 
@@ -56,7 +56,8 @@ flowchart TD
 构建会检查合并后的本地和上游域名规则。精确域名与域名后缀覆盖到同一个目标时，也会抛出 `RuntimeError` 并报告两条规则及其所属规则集。
 
 - `custom-direct` 和构建时下载的 `private` 各自与 `custom-proxy`、`custom-ai`、`custom-reject` 检查重叠。
-- `custom-reject` 与 `custom-proxy`、`custom-ai` 检查重叠。
+- `custom-reject` 与 `custom-proxy`、`custom-ai`、`apple-download` 检查重叠。
+- `apple-download` 与 `custom-proxy`、`custom-ai` 检查重叠（与 `custom-direct`、`private` 同属直连，不报错）。
 - `custom-ai` 与 `custom-proxy` 重叠时，路由按现有顺序优先匹配 `custom-ai`。客户端直接下载的国内域名库会独立更新。
 
 #### （4）双端编译与分发（`.github/workflows/build.yml`）
@@ -89,17 +90,19 @@ flowchart TD
 ### 1.4 客户端运行时接入与规则匹配顺序
 
 在运行时（`override/mihomo-override.js`、`templates/mihomo-base.yaml`、`templates/shadowrocket.conf`）：
-1. **零节点命名假设与极简策略组**：Mihomo JS 覆写脚本仅通过正则 `INFO_NODE_RE` 过滤机场的流量/到期提示假节点，将剩余全量真实节点动态注入 `🚀 节点选择` 与 `🤖 AI 专用`（后者默认第 1 项跟随 `🚀 节点选择`），不依赖任何节点地区关键词；Shadowrocket 通过 `policy-regex-filter=.*` 实现同等效果。
+1. **零节点命名假设与极简策略组**：Mihomo JS 覆写脚本仅通过正则 `INFO_NODE_RE` 过滤机场的流量/到期提示假节点，将剩余全量真实节点动态注入 `🚀 节点选择` 与 `🤖 AI 专用`（后者默认第 1 项跟随 `🚀 节点选择`），不依赖任何节点地区关键词；纯 `proxy-providers` 场景下，两个策略组显式设置 `empty-fallback: REJECT` 防止空组静默回退直连，同时对未显式指定 `proxy` 的 HTTP 节点订阅补 `proxy: DIRECT` 避免冷启动死锁。Shadowrocket 通过 `policy-regex-filter=.*` 实现同等零节点命名假设。
 2. **自上而下 First-Match 优先级链**：
-   1. `custom_direct`（域名） → `🎯 全球直连` / `DIRECT`
-   2. `custom_direct_ip`（IP/CIDR，`no-resolve`） → `🎯 全球直连` / `DIRECT`
-   3. `private`（私有域名） → `🎯 全球直连` / `DIRECT`
-   4. `custom_reject`（广告/遥测） → `🛑 广告拦截`（默认 `REJECT`，可手动切 `DIRECT`）
-   5. `custom_ai`（AI 专用） → `🤖 AI 专用`
-   6. `custom_proxy`（测漏站、GitHub、Telegram 等易误判境外站） → `🚀 节点选择` / `PROXY`
-   7. `cn_domain`（Mihomo `cn.mrs` / Shadowrocket `DOMAIN-SET`） → `🎯 全球直连` / `DIRECT`
-   8. `cn_ip`（Mihomo `geoip/cn.mrs` / Shadowrocket `GEOIP,CN`，**均带 `no-resolve`**） → `🎯 全球直连` / `DIRECT`
-   9. `MATCH,🚀 节点选择` / `FINAL,PROXY`（所有未命中规则的未知流量默认走代理）
+   1. 本地内置最小私网/本机规则（`localhost`、`lan`、`local`、`home.arpa` 与基础保留 CIDR `no-resolve`，不含 `198.18.0.0/15` / `fc00::/7`） → `🎯 全球直连`
+   2. `custom_direct`（域名） → `🎯 全球直连` / `DIRECT`
+   3. `custom_direct_ip`（IP/CIDR，`no-resolve`） → `🎯 全球直连` / `DIRECT`
+   4. `private`（私有域名） → `🎯 全球直连` / `DIRECT`
+   5. `custom_reject`（广告/遥测） → `🛑 广告拦截`（默认 `REJECT`，可手动切 `DIRECT`）
+   6. `custom_ai`（AI 专用） → `🤖 AI 专用`
+   7. `custom_proxy`（测漏站、GitHub、Telegram 等易误判境外站） → `🚀 节点选择` / `PROXY`
+   8. `apple_download`（Apple 更新/恢复镜像/下载 CDN；其中 `mzstatic.com` 也覆盖部分静态/商店资源） → `🎯 全球直连` / `DIRECT`
+   9. `cn_domain`（Mihomo `cn.mrs` / Shadowrocket `DOMAIN-SET`） → `🎯 全球直连` / `DIRECT`
+   10. `cn_ip`（Mihomo `geoip/cn.mrs` / Shadowrocket `GEOIP,CN`，**均带 `no-resolve`**） → `🎯 全球直连` / `DIRECT`
+   11. `MATCH,🚀 节点选择` / `FINAL,PROXY`（所有未命中规则的未知流量默认走代理）
 
    Mihomo 在 `custom_ai`、`custom_proxy` 各自的代理规则后紧跟同规则集的 `REJECT`，并以 `MATCH,REJECT` 收尾。如果所选节点不支持 UDP，内核跳过代理规则后即命中相应的拒绝规则。
 
@@ -130,7 +133,7 @@ sequenceDiagram
 
     App->>Core: 查询 example-overseas.com
     alt 命中 fake-ip-filter (内网 / custom_direct / private)
-        Core->>DomDoH: 直连加密查询真实 IP
+        Core->>DomDoH: 按 nameserver-policy 解析 (localhost/.lan/.local/.home.arpa 走 system，其余走国内 DoH)
         DomDoH-->>Core: 返回真实内网/国内 IP
         Core-->>App: 返回真实 IP (直连)
     else 未命中 filter (常规/境外域名)
@@ -146,14 +149,15 @@ sequenceDiagram
 ```
 
 1. **`enhanced-mode: "fake-ip"`（`198.18.0.1/16`）切断本地真实解析**
-   - 除了 `fake-ip-filter`（`+.lan`、`+.local`、`localhost.ptlogin2.qq.com`、`rule-set:private`、`rule-set:custom_direct`）放行真实 IP 给局域网设备与直连服务外，其余所有域名查询在内核层立刻返回 `198.18.0.1/16` 虚拟 IP。
+   - `dns.listen` 绑定回环地址 `127.0.0.1:1053`；除了 `fake-ip-filter`（`localhost`、`+.lan`、`+.local`、`+.home.arpa`、`localhost.ptlogin2.qq.com`、`rule-set:private`、`rule-set:custom_direct`）放行真实 IP 给局域网设备与直连服务外，其余所有域名查询（含 `apple_download`）在内核层立刻返回 `198.18.0.1/16` 虚拟 IP。
    - 本机应用与浏览器拿不到真实境外 IP，也不会向本地运营商 DNS 发起查询；建立连接时，内核依据 Fake-IP 映射表还原原始域名，再按路由规则交由代理节点在远端完成解析。
-2. **`respect-rules: true` + 四层隔离 Nameserver + `#策略组` 锚点**
-   - `default-nameserver`（`223.5.5.5`、`119.29.29.29`）：仅配置纯 IP，专用于解析 DoH 服务器自身的域名（引导解析），防止出现“需要用 DoH 解析 DoH 域名”的死锁。
-   - `proxy-server-nameserver`（`https://dns.alidns.com/dns-query`、`https://doh.pub/dns-query`）：专用于解析机场节点服务器的域名，确保代理隧道建立前不产生循环依赖。
-   - `direct-nameserver`：国内加密 DoH，专供直连规则命中的域名使用。
-   - `nameserver`：`https://cloudflare-dns.com/dns-query#🚀 节点选择` 与 `https://dns.google/dns-query#🚀 节点选择`。**关键在于显式附加 `#🚀 节点选择` 锚点并开启 `respect-rules: true`**，强制所有默认/未知域名的 DoH 解析请求必须穿过代理节点发出，彻底杜绝境内直连请求境外 DNS 或泄漏给本地 ISP。
-   - `nameserver-policy` 与 `rule-providers` 严格联动：`private` / `custom_direct` / `cn_domain` 走国内 DoH；`custom_ai` 走带 `#🤖 AI 专用` 锚点的境外 DoH；`custom_proxy` 走带 `#🚀 节点选择` 锚点的境外 DoH。
+2. **`respect-rules: true` + `direct-nameserver-follow-policy: true` + 四层隔离 Nameserver + `#策略组` 锚点**
+   - `default-nameserver`（`https://223.5.5.5/dns-query`、`https://223.6.6.6/dns-query`）：使用纯 IP DoH，专用于引导解析 DoH 服务器自身的域名，减少明文 UDP 引导依赖。
+   - `proxy-server-nameserver`（`https://223.5.5.5/dns-query#DIRECT`、`https://223.6.6.6/dns-query#DIRECT`）：使用显式 `#DIRECT` 的纯 IP DoH，专用于解析机场节点服务器的域名，避免代理隧道建立前产生循环依赖。
+   - 纯 `proxy-providers` 场景下为未显式指定 `proxy` 的 HTTP 订阅补上的 `proxy: DIRECT`，不仅用于冷启动拉取，也会持续用于后续的订阅刷新。
+   - `direct-nameserver`：国内加密 DoH，专供直连规则命中的域名使用；同时开启 `direct-nameserver-follow-policy: true`，让 DIRECT 出站二次解析遵循 `nameserver-policy`。
+   - `nameserver`：`https://cloudflare-dns.com/dns-query#🚀 节点选择` 与 `https://dns.google/dns-query#🚀 节点选择`。**关键在于显式附加 `#🚀 节点选择` 锚点并开启 `respect-rules: true`**，强制所有默认/未知域名的 DoH 解析请求必须穿过代理节点发出，避免境外域名向境内 DNS 发起请求。
+   - `nameserver-policy` 与路由优先级对齐：先写 `localhost` / `+.lan` / `+.local` / `+.home.arpa`（`system`，交给操作系统解析器处理，其具体上游取决于系统网络配置），再写入个人 `LOCAL_DIRECT.hosts`（`rcode://success`，保证同名键或等价模式如 `.lan` 在域名树中覆盖默认 `system`），随后依次为 `private` / `custom_direct`（国内 DoH）→ `custom_ai`（`#🤖 AI 专用` 境外 DoH）→ `custom_proxy`（`#🚀 节点选择` 境外 DoH）→ `apple_download`（国内 DoH）→ `cn_domain`（国内 DoH）。
 3. **IP 类规则强制 `no-resolve`**
    - `RULE-SET,custom_direct_ip,🎯 全球直连,no-resolve` 与 `RULE-SET,cn_ip,🎯 全球直连,no-resolve` 均声明 `no-resolve`。当一个未知境外域名走完前面域名规则来到 `cn_ip` 时，内核不会为了判断归属而触发本地 DNS 解析，而是直接跳过并命中最后的 `MATCH,🚀 节点选择`，由远端代理节点完成解析。
 4. **`sniffer` 域名嗅探补盲**
@@ -223,5 +227,5 @@ flowchart TD
 
 `proxy-ruleset` 通过 **“构建期严格标准化与冲突检测 + 运行时零节点假设的 4 策略组 + Fake-IP / 四层 DoH / `no-resolve` / Sniffer / 禁 IPv6”**，在换机场订阅零改动的条件下，将所有本应走代理的域名解析与外部网络连接统一收口到代理隧道中：
 - **对规则**：单一源维护、CI 自动校验去重编译为 `.mrs` 与轻量 `.list`，兼顾桌面端高性能与 iOS 端低内存。
-- **对 DNS 泄露**：通过 Fake-IP 隔离、境外 DoH 显式绑定 `#策略组`、禁止系统 DNS 回落与 `no-resolve` 阻断提前解析，实现全链路不接触本地运营商 DNS。
+- **对 DNS 泄露**：通过 Fake-IP 隔离、境外 DoH 显式绑定 `#策略组`、禁止系统 DNS 回落与 `no-resolve` 阻断提前解析，将境外与默认域名解析收口到代理出口（`localhost` / `+.lan` / `+.local` / `+.home.arpa` 交由系统解析器处理，其上游取决于宿主网络环境）。
 - **对外部 RTC 泄露**：Mihomo 在规则模式下会拒绝由 TUN 接管且需要代理但所选节点不支持的 UDP 流量。直连规则、TUN 接管范围和浏览器的候选地址策略都会影响测漏结果。

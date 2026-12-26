@@ -190,7 +190,8 @@ def check_conflicts(compiled: dict[str, list[tuple[str, str]]]) -> None:
     incompatible = {
         "custom-direct": (*proxy_groups, "custom-reject"),
         "private": (*proxy_groups, "custom-reject"),
-        "custom-reject": proxy_groups,
+        "custom-reject": (*proxy_groups, "apple-download"),
+        "apple-download": proxy_groups,
     }
     patterns = {}
     for group in (*incompatible, *proxy_groups):

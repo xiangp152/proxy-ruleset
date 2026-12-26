@@ -29,6 +29,19 @@ sniffer:
   skip-domain:
     - "Mijia Cloud"
     - "+.push.apple.com"
+  # 注意：不包含 198.18.0.0/15 与 fc00::/7，避免覆盖 Fake-IP 池
+  skip-dst-address:
+    - 0.0.0.0/8
+    - 10.0.0.0/8
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 224.0.0.0/4
+    - "::1/128"
+    - "fe80::/10"
+    - "ff00::/8"
 
 proxy-providers:
   MySub:
@@ -36,6 +49,7 @@ proxy-providers:
     url: "https://example.com/your-subscription-url"
     path: ./proxies/mysub.yaml
     interval: 3600
+    proxy: DIRECT
     health-check:
       enable: true
       url: https://www.gstatic.com/generate_204
@@ -46,6 +60,7 @@ proxy-groups:
     type: select
     use:
       - MySub
+    empty-fallback: REJECT
 
   - name: "🤖 AI 专用"
     type: select
@@ -53,6 +68,7 @@ proxy-groups:
       - "🚀 节点选择"
     use:
       - MySub
+    empty-fallback: REJECT
 
   - name: "🎯 全球直连"
     type: select
@@ -106,6 +122,14 @@ rule-providers:
     path: ./ruleset/custom-reject.mrs
     interval: 600
 
+  apple_download:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/xiangp152/proxy-ruleset@dist/mihomo/apple-download.mrs"
+    path: ./ruleset/apple-download.mrs
+    interval: 600
+
   private:
     type: http
     behavior: domain
@@ -132,37 +156,41 @@ rule-providers:
 
 dns:
   enable: true
-  listen: 0.0.0.0:1053
+  listen: 127.0.0.1:1053
   ipv6: false
   respect-rules: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-filter:
+    - "localhost"
     - "+.lan"
     - "+.local"
+    - "+.home.arpa"
     - "localhost.ptlogin2.qq.com"
     - "rule-set:private"
     - "rule-set:custom_direct"
   default-nameserver:
-    - 223.5.5.5
-    - 119.29.29.29
+    - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
   proxy-server-nameserver:
-    - https://dns.alidns.com/dns-query
-    - https://doh.pub/dns-query
+    - "https://223.5.5.5/dns-query#DIRECT"
+    - "https://223.6.6.6/dns-query#DIRECT"
   direct-nameserver:
     - https://dns.alidns.com/dns-query
     - https://doh.pub/dns-query
+  direct-nameserver-follow-policy: true
   nameserver:
     - "https://cloudflare-dns.com/dns-query#🚀 节点选择"
     - "https://dns.google/dns-query#🚀 节点选择"
   nameserver-policy:
+    "localhost": "system"
+    "+.lan": "system"
+    "+.local": "system"
+    "+.home.arpa": "system"
     "rule-set:private":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
     "rule-set:custom_direct":
-      - https://dns.alidns.com/dns-query
-      - https://doh.pub/dns-query
-    "rule-set:cn_domain":
       - https://dns.alidns.com/dns-query
       - https://doh.pub/dns-query
     "rule-set:custom_ai":
@@ -171,8 +199,29 @@ dns:
     "rule-set:custom_proxy":
       - "https://cloudflare-dns.com/dns-query#🚀 节点选择"
       - "https://dns.google/dns-query#🚀 节点选择"
+    "rule-set:apple_download":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "rule-set:cn_domain":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
 
 rules:
+  - DOMAIN,localhost,🎯 全球直连
+  - DOMAIN-SUFFIX,lan,🎯 全球直连
+  - DOMAIN-SUFFIX,local,🎯 全球直连
+  - DOMAIN-SUFFIX,home.arpa,🎯 全球直连
+  - IP-CIDR,0.0.0.0/8,🎯 全球直连,no-resolve
+  - IP-CIDR,10.0.0.0/8,🎯 全球直连,no-resolve
+  - IP-CIDR,100.64.0.0/10,🎯 全球直连,no-resolve
+  - IP-CIDR,127.0.0.0/8,🎯 全球直连,no-resolve
+  - IP-CIDR,169.254.0.0/16,🎯 全球直连,no-resolve
+  - IP-CIDR,172.16.0.0/12,🎯 全球直连,no-resolve
+  - IP-CIDR,192.168.0.0/16,🎯 全球直连,no-resolve
+  - IP-CIDR,224.0.0.0/4,🎯 全球直连,no-resolve
+  - IP-CIDR6,::1/128,🎯 全球直连,no-resolve
+  - IP-CIDR6,fe80::/10,🎯 全球直连,no-resolve
+  - IP-CIDR6,ff00::/8,🎯 全球直连,no-resolve
   - RULE-SET,custom_direct,🎯 全球直连
   - RULE-SET,custom_direct_ip,🎯 全球直连,no-resolve
   - RULE-SET,private,🎯 全球直连
@@ -182,6 +231,7 @@ rules:
   - RULE-SET,custom_ai,REJECT
   - RULE-SET,custom_proxy,🚀 节点选择
   - RULE-SET,custom_proxy,REJECT
+  - RULE-SET,apple_download,🎯 全球直连
   - RULE-SET,cn_domain,🎯 全球直连
   - RULE-SET,cn_ip,🎯 全球直连,no-resolve
   - MATCH,🚀 节点选择

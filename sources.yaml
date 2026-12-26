@@ -33,6 +33,11 @@ bundles:
     local: rules/custom-reject.list
     upstream: []
 
+  - name: apple-download
+    behavior: domain
+    local: rules/apple-download.list
+    upstream: []
+
   - name: private
     behavior: domain
     local: null
