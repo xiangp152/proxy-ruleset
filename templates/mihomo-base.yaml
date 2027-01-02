@@ -1,0 +1,238 @@
+# 通用 Mihomo 配置模板（适用于不支持 JS 覆写的纯内核/CMFA 场景）
+# 使用方式：仅需将 proxy-providers.MySub.url 替换为你的机场订阅链接即可。
+
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+unified-delay: true
+tcp-concurrent: true
+
+profile:
+  store-selected: true
+  store-fake-ip: true
+
+sniffer:
+  enable: true
+  force-dns-mapping: true
+  parse-pure-ip: true
+  override-destination: true
+  sniff:
+    HTTP:
+      ports: [80, 8080-8880]
+      override-destination: true
+    TLS:
+      ports: [443, 8443]
+    QUIC:
+      ports: [443, 8443]
+  skip-domain:
+    - "Mijia Cloud"
+    - "+.push.apple.com"
+  # 注意：不包含 198.18.0.0/15 与 fc00::/7，避免覆盖 Fake-IP 池
+  skip-dst-address:
+    - 0.0.0.0/8
+    - 10.0.0.0/8
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 224.0.0.0/4
+    - "::1/128"
+    - "fe80::/10"
+    - "ff00::/8"
+
+proxy-providers:
+  MySub:
+    type: http
+    url: "https://example.com/your-subscription-url"
+    path: ./proxies/mysub.yaml
+    interval: 3600
+    proxy: DIRECT
+    health-check:
+      enable: true
+      url: https://www.gstatic.com/generate_204
+      interval: 300
+
+proxy-groups:
+  - name: "🚀 节点选择"
+    type: select
+    use:
+      - MySub
+    empty-fallback: REJECT
+
+  - name: "🤖 AI 专用"
+    type: select
+    proxies:
+      - "🚀 节点选择"
+    use:
+      - MySub
+    empty-fallback: REJECT
+
+  - name: "🎯 全球直连"
+    type: select
+    proxies:
+      - DIRECT
+
+  - name: "🛑 广告拦截"
+    type: select
+    proxies:
+      - REJECT
+      - DIRECT
+
+rule-providers:
+  custom_direct:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/xiangp152/proxy-ruleset@dist/mihomo/custom-direct.mrs"
+    path: ./ruleset/custom-direct.mrs
+    interval: 600
+
+  custom_direct_ip:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/xiangp152/proxy-ruleset@dist/mihomo/custom-direct-ip.mrs"
+    path: ./ruleset/custom-direct-ip.mrs
+    interval: 600
+
+  custom_proxy:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/xiangp152/proxy-ruleset@dist/mihomo/custom-proxy.mrs"
+    path: ./ruleset/custom-proxy.mrs
+    interval: 600
+
+  custom_ai:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/xiangp152/proxy-ruleset@dist/mihomo/custom-ai.mrs"
+    path: ./ruleset/custom-ai.mrs
+    interval: 600
+
+  custom_reject:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/xiangp152/proxy-ruleset@dist/mihomo/custom-reject.mrs"
+    path: ./ruleset/custom-reject.mrs
+    interval: 600
+
+  apple_download:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/xiangp152/proxy-ruleset@dist/mihomo/apple-download.mrs"
+    path: ./ruleset/apple-download.mrs
+    interval: 600
+
+  private:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/private.mrs"
+    path: ./ruleset/private.mrs
+    interval: 86400
+
+  cn_domain:
+    type: http
+    behavior: domain
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs"
+    path: ./ruleset/cn_domain.mrs
+    interval: 86400
+
+  cn_ip:
+    type: http
+    behavior: ipcidr
+    format: mrs
+    url: "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs"
+    path: ./ruleset/cn_ip.mrs
+    interval: 86400
+
+dns:
+  enable: true
+  listen: 127.0.0.1:1053
+  ipv6: false
+  respect-rules: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "localhost"
+    - "+.lan"
+    - "+.local"
+    - "+.home.arpa"
+    - "localhost.ptlogin2.qq.com"
+    - "rule-set:private"
+    - "rule-set:custom_direct"
+  default-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://223.6.6.6/dns-query
+  proxy-server-nameserver:
+    - "https://223.5.5.5/dns-query#DIRECT"
+    - "https://223.6.6.6/dns-query#DIRECT"
+  direct-nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  direct-nameserver-follow-policy: true
+  nameserver:
+    - "https://cloudflare-dns.com/dns-query#🚀 节点选择"
+    - "https://dns.google/dns-query#🚀 节点选择"
+  nameserver-policy:
+    "localhost": "system"
+    "+.lan": "system"
+    "+.local": "system"
+    "+.home.arpa": "system"
+    "rule-set:private":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "rule-set:custom_direct":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "rule-set:custom_ai":
+      - "https://cloudflare-dns.com/dns-query#🤖 AI 专用"
+      - "https://dns.google/dns-query#🤖 AI 专用"
+    "rule-set:custom_proxy":
+      - "https://cloudflare-dns.com/dns-query#🚀 节点选择"
+      - "https://dns.google/dns-query#🚀 节点选择"
+    "rule-set:apple_download":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+    "rule-set:cn_domain":
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+
+rules:
+  - DOMAIN,localhost,🎯 全球直连
+  - DOMAIN-SUFFIX,lan,🎯 全球直连
+  - DOMAIN-SUFFIX,local,🎯 全球直连
+  - DOMAIN-SUFFIX,home.arpa,🎯 全球直连
+  - IP-CIDR,0.0.0.0/8,🎯 全球直连,no-resolve
+  - IP-CIDR,10.0.0.0/8,🎯 全球直连,no-resolve
+  - IP-CIDR,100.64.0.0/10,🎯 全球直连,no-resolve
+  - IP-CIDR,127.0.0.0/8,🎯 全球直连,no-resolve
+  - IP-CIDR,169.254.0.0/16,🎯 全球直连,no-resolve
+  - IP-CIDR,172.16.0.0/12,🎯 全球直连,no-resolve
+  - IP-CIDR,192.168.0.0/16,🎯 全球直连,no-resolve
+  - IP-CIDR,224.0.0.0/4,🎯 全球直连,no-resolve
+  - IP-CIDR6,::1/128,🎯 全球直连,no-resolve
+  - IP-CIDR6,fe80::/10,🎯 全球直连,no-resolve
+  - IP-CIDR6,ff00::/8,🎯 全球直连,no-resolve
+  - RULE-SET,custom_direct,🎯 全球直连
+  - RULE-SET,custom_direct_ip,🎯 全球直连,no-resolve
+  - RULE-SET,private,🎯 全球直连
+  - RULE-SET,custom_reject,🛑 广告拦截
+  # 节点不支持 UDP 时，Mihomo 会继续匹配，须在国内直连规则前拒绝。
+  - RULE-SET,custom_ai,🤖 AI 专用
+  - RULE-SET,custom_ai,REJECT
+  - RULE-SET,custom_proxy,🚀 节点选择
+  - RULE-SET,custom_proxy,REJECT
+  - RULE-SET,apple_download,🎯 全球直连
+  - RULE-SET,cn_domain,🎯 全球直连
+  - RULE-SET,cn_ip,🎯 全球直连,no-resolve
+  - MATCH,🚀 节点选择
+  - MATCH,REJECT
